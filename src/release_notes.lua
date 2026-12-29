@@ -52,5 +52,36 @@ local catalog = {
             },
         },
     },
+    {
+        version = "1.1.0",
+        paragraphs = {
+            { title = "Watchdog 1.1.0 comes out swinging!" },
+            "Thank you for trying Watchdog and for all the feedback since 1.0.0. This update makes saving safer, gives you more control over Screen Flash and Sound Effect, and smooths out a few rough edges.",
+
+            { title = "Saving" },
+            "Each of your alerts is now saved on its own instead of sharing one save. Your existing alerts move over on their own the first time you load this version, so you do not need to export or rebuild anything.",
+            "If a save fails, you will see a \"Could not save\" dialog letting you know the change did not go through and that the last saved copy is still there. If a single alert is too big, it will say \"Too big to save\".",
+
+            { title = "Screen Flash" },
+            "Screen Flash now has inputs for Rise, Fall, Cycles, and Sticky. Rise and Fall are in seconds and default to 1. One cycle is a rise followed by a fall. Cycles sets how many pairs of rises and falls play and defaults to 3.",
+            "Leave Sticky off to play that count and stop, or turn Sticky on to keep repeating until Dismiss fires.",
+            "The old Dismiss On dropdown has been converted into a Player Input node. Any flash saved before Sticky existed loads with Sticky on, and any flash that dismissed on mouse or keyboard automatically gains a Player Input node wired to Dismiss.",
+
+            { title = "Player Input" },
+            "Player Input is a new trigger that fires when you move the mouse, click, or press a key. It has checkboxes for Mouse move, Keyboard, and Mouse click, all on by default, and you can toggle them or wire a bool into each.",
+            "It replaces the old flash dismiss setting, and you can wire it to any other action too.",
+
+            { title = "Sound Effect" },
+            "Sound Effect now has Volume and Loops, matching Custom Sound. Volume is a percentage that defaults to 100.",
+
+            { title = "Presets and Chat Permission" },
+            "Creating an alert from a Preset now keeps you on the alert list, since a Preset is already ready to use. Starting a blank alert still opens the editor.",
+            "If a new alert or an import includes a Game Message or Player Chat node while chat permission is off, a \"Chat permission\" dialog will remind you that those nodes do nothing until you grant permission.",
+
+            { title = "Editor and Panel" },
+            "You will find a new Reset Positions button on the Watchdog panel right under Toggle. Click it to move the infobox and toasts back to their starting spots.",
+            "Long import/exports should no longer be cut off prematurely.",
+        },
+    },
 }
 return catalog

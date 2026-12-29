@@ -1,5 +1,6 @@
 local Theme = require("src/ui/theme")
 local HubLayers = require("src/ui/hub_layers")
+local NotificationIcons = require("src/notification_icons")
 
 local InfoBox = {}
 InfoBox.__index = InfoBox
@@ -88,6 +89,16 @@ end
 
 function InfoBox:SetAnchor(x, y)
     self.anchor = { x = x, y = y }
+end
+
+-- Clear the gesture first so the logic tick and the release cannot save the drag.
+function InfoBox:ResetAnchor()
+    self._drag = nil
+    self.anchor = { x = Theme.INFOBOX_DEFAULT_X, y = Theme.INFOBOX_DEFAULT_Y }
+    if self._persistence ~= nil and self._persistence.SaveAnchor ~= nil then
+        pcall(self._persistence.SaveAnchor, self.anchor.x, self.anchor.y)
+    end
+    self:Reposition()
 end
 
 function InfoBox:SetWrapWidth(w)
@@ -314,9 +325,9 @@ function InfoBox:Draw(canvas, hoverX, hoverY)
             canvas:AddRectangle(r.x + r.w - t, r.y, t, r.h, bv)
         end)
         if box.icon ~= nil then
-            -- AddSprite(x, y, w, h, spriteID, colourRGBA) - stretch the icon to fill the tile
-            -- (see docs/research/popup-frame-sprites.md; no built-in 9-slice). Untinted white.
-            pcall(function() canvas:AddSprite(r.x, r.y, r.w, r.h, box.icon, 0xFFFFFFFF) end)
+            -- Untinted white. Fit keeps a non-square bitmap inside the tile.
+            local ix, iy, iw, ih = NotificationIcons.Fit(box.icon, r.x, r.y, r.w, r.h)
+            pcall(function() canvas:AddSprite(ix, iy, iw, ih, box.icon, 0xFFFFFFFF) end)
         end
         if font ~= nil and box.text ~= nil and box.text ~= "" then
             -- Bottom-left of the tile so the icon (top) and text (bottom) stack like RuneLite.

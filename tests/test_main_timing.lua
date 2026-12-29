@@ -1,23 +1,9 @@
 local luaunit = require("luaunit")
 local newFakeEventSource = require("fake_event_source")
 
--- Popup.ICONS reads id.Sprite at load. Same cache ids as tests/test_popup.lua.
-id = id or {}
-id.Sprite = id.Sprite or {}
-id.Sprite.RS3_ICON_CHECK_MARK_24PX_0 = 17127
-id.Sprite.ICON_STAR_FILL = 12764
-id.Sprite.COINS = 431
-id.Sprite.EXCLAMATION_MARK = 937
-id.Sprite.RS3_ICON_BOSS_COLLECTION_LOG_0 = 15064
-id.Sprite.ICON_RIBBON_QUESTS_INACTIVE = 6953
-id.Sprite.RS3_ICON_LEAGUES_TASK_LEVEL_1_ACTIVE = 35246
-id.Sprite.RS3_ICON_LEAGUES_TASK_LEVEL_2_ACTIVE = 35247
-id.Sprite.RS3_ICON_LEAGUES_TASK_LEVEL_3_ACTIVE = 35248
-id.Sprite.RS3_ICON_LEAGUES_TASK_LEVEL_4_ACTIVE = 35249
-id.Sprite.RS3_ICON_LEAGUES_TASK_LEVEL_5_ACTIVE = 35250
-
 local Popup = require("src/nodes/actions/popup")
 local Toast = require("src/toast")
+local Store = require("src/store")
 
 local globals = { "LibNodeGraph", "LibNodeGraphStd", "Event", "Plugin", "PluginPermissions",
     "prettyui", "id", "config", "PersistentDB", "Player", "Mouse", "LibPluginMenu",
@@ -48,7 +34,11 @@ function TestMainTiming:setUp()
     Plugin = { HasPermission = function() return false end }
     PluginPermissions = { httpAccess = 1, trackingAccess = 2 }
     prettyui = nil
-    id = { Sprite = {}, Component = {}, Sound = { TOWN_CRIER_BELL_RING_1 = 2608 } }
+    id = {
+        Sprite = require("sprite_ids").copy(),
+        Component = {},
+        Sound = { TOWN_CRIER_BELL_RING_1 = 2608 },
+    }
     config = { Inv = { INV = { id = 93 }, BANK = { id = 95 } } }
     PersistentDB, Mouse, LibPluginMenu, shortestpath = nil, nil, nil, nil
     Player = { IsAvailable = function() return false end }
@@ -62,7 +52,9 @@ function TestMainTiming:setUp()
 end
 
 function TestMainTiming:tearDown()
+    require("src/watchdog_migrations").Bind(nil)
     if Watchdog and Watchdog.Stop then Watchdog.Stop() end
+    Store.ResetWriteQueue()
     for _, name in ipairs(globals) do _G[name] = self.saved[name] end
 end
 
@@ -176,14 +168,26 @@ function TestMainTiming:reloadWithPlayer(trackingId, db)
         end,
     }
     dofile(mainPath)
-    self.events:Push("Logic", { logicTick = 1 })
+    -- Disk migration and the bucket loader finish across later ticks.
+    local ticks = 0
+    while Store.DiskMigrationBusy() and ticks < 16 do
+        ticks = ticks + 1
+        self.events:Push("Logic", { logicTick = ticks })
+    end
+    ticks = ticks + 1
+    self.events:Push("Logic", { logicTick = ticks })
+    ticks = ticks + 1
+    self.events:Push("Logic", { logicTick = ticks })
     self.runtime = Watchdog.editor.runtime
 end
 
 function TestMainTiming:testUnreadableCharacterBucketStaysOnDisk()
     local db = { data = { player_42 = "{not-json" } }
     function db:GetString(key) return self.data[key] end
-    function db:SetString(key, value) self.data[key] = value end
+    function db:SetString(key, value)
+        self.data[key] = value
+        return true
+    end
     local lines = {}
     log = function(message) lines[#lines + 1] = tostring(message) end
     self:reloadWithPlayer(42, db)
@@ -206,7 +210,10 @@ end
 function TestMainTiming:testMissingCharacterBucketIsEmptyAndUnwritten()
     local db = { data = {} }
     function db:GetString(key) return self.data[key] end
-    function db:SetString(key, value) self.data[key] = value end
+    function db:SetString(key, value)
+        self.data[key] = value
+        return true
+    end
     self:reloadWithPlayer(7, db)
 
     luaunit.assertNil(db.data.player_7)
@@ -215,6 +222,99 @@ function TestMainTiming:testMissingCharacterBucketIsEmptyAndUnwritten()
         if alert.bucketKey == "player_7" then count = count + 1 end
     end
     luaunit.assertEquals(count, 0)
+end
+
+function TestMainTiming:testFailedToastAnchorWriteLeavesThePreviousBytesAndOnlyLogs()
+    local previous = "{\"dx\":4,\"dy\":5}"
+    local data = { watchdog_toast_anchor = previous }
+    local logged = {}
+    local windows = 0
+    log = function(message) logged[#logged + 1] = tostring(message) end
+    prettyui = {
+        Window = {
+            new = function()
+                windows = windows + 1
+                return {}
+            end,
+        },
+    }
+    PersistentDB = {
+        data = data,
+        GetString = function(self, key) return self.data[key] end,
+        SetString = function() return false end,
+    }
+
+    self.runtime.toast:ResetAnchor()
+
+    luaunit.assertEquals(data.watchdog_toast_anchor, previous)
+    luaunit.assertEquals(windows, 0)
+    luaunit.assertStrContains(table.concat(logged, "\n"), "toast")
+end
+
+function TestMainTiming:testInfoboxAnchorLoadsFromItsOwnKey()
+    local data = { watchdog_infobox_anchor = "{\"x\":40,\"y\":70}" }
+    local db = {
+        data = data,
+        GetString = function(self, key) return self.data[key] end,
+        SetString = function(self, key, value)
+            self.data[key] = value
+            return true
+        end,
+    }
+    self:reloadWithPlayer(7, db)
+
+    local x, y = self.runtime.infobox:GetAnchor()
+    luaunit.assertEquals(x, 40)
+    luaunit.assertEquals(y, 70)
+end
+
+function TestMainTiming:testResettingTheInfoboxWritesOnlyItsAnchorKey()
+    local data = {}
+    local db = {
+        data = data,
+        GetString = function(self, key) return self.data[key] end,
+        SetString = function(self, key, value)
+            self.data[key] = value
+            return true
+        end,
+    }
+    self:reloadWithPlayer(7, db)
+
+    self.runtime.infobox:ResetAnchor()
+
+    luaunit.assertNil(data.scope_global)
+    luaunit.assertNil(data.global)
+    local pos = LibNodeGraph.Json.Default.decode(data.watchdog_infobox_anchor)
+    luaunit.assertEquals(pos.x, 8)
+    luaunit.assertEquals(pos.y, 8)
+end
+
+function TestMainTiming:testFailedInfoboxAnchorWriteLeavesThePreviousBytesAndOnlyLogs()
+    local previous = "{\"x\":4,\"y\":5}"
+    local data = { watchdog_infobox_anchor = previous }
+    local logged = {}
+    local windows = 0
+    log = function(message) logged[#logged + 1] = tostring(message) end
+    prettyui = {
+        Window = {
+            new = function()
+                windows = windows + 1
+                return {}
+            end,
+        },
+    }
+    PersistentDB = {
+        data = data,
+        GetString = function(self, key) return self.data[key] end,
+        SetString = function() return false end,
+    }
+
+    self.runtime.infobox:ResetAnchor()
+
+    luaunit.assertEquals(data.watchdog_infobox_anchor, previous)
+    luaunit.assertEquals(windows, 0)
+    luaunit.assertStrContains(table.concat(logged, "\n"), "infobox")
+    luaunit.assertNil(data.scope_global)
 end
 
 function TestMainTiming:testDurationIsIndependentOfFrameRate()

@@ -1,3 +1,5 @@
+- [x] Split scope storage so each alert graph is its own PersistentDB key. Accepted in [ADR 0022](docs/adr/0022-alert-graphs-are-their-own-keys.md). Spec: [#182](https://github.com/GrynjolfLabs/rs3-Watchdog/issues/182). Tickets: [#183](https://github.com/GrynjolfLabs/rs3-Watchdog/issues/183) failed saves stay failed, then [#184](https://github.com/GrynjolfLabs/rs3-Watchdog/issues/184) scope round-trip, then [#185](https://github.com/GrynjolfLabs/rs3-Watchdog/issues/185) migration and presets, then [#186](https://github.com/GrynjolfLabs/rs3-Watchdog/issues/186) edits write only the changed key.
+
 > **Node architecture is being charted as a wayfinder map:**
 > [Wayfinder: Watchdog trigger/action node architecture](https://github.com/adamk33n3r/rs3-Watchdog/issues/1)
 > (GitHub issue #1). The per-node feasibility notes below are the source of truth that map's
@@ -26,6 +28,7 @@
 - [x] 21. bundle some good example presets and alerts ([#154](https://github.com/adamk33n3r/rs3-Watchdog/issues/154)) _(Watchdog Starter Pack: Friend login, Idle XP, Tick Counter, Low life points, Low prayer. Copies are ordinary Alerts. A missing global Bucket stays empty.)_
 - [x] 22. close palette when opening dialog _(A toolbar button press closes the Palette before that button runs.)_
 - [ ] 23. add chat picker
+- [ ] 24. look into other inventories (like wood/ore box)
 
 ## Node port backlog (mirroring runelite-watchdog)
 
@@ -56,7 +59,7 @@ Target: mirror the trigger/notification list from https://github.com/adamk33n3r/
 ### Actions
 
 - [x] Sound Effect — `action.sound`
-  - `audio.Play(builtinResourceID, params?)` with a builtin sound id. `bus` is the shared `audioBus` dropdown (Master, SFX, Music, Ambient, Voiceover; default SFX), same list as Custom Sound. Done.
+  - `audio.Play(builtinResourceID, params?)` with a builtin sound id. `bus` is the shared `audioBus` dropdown (Master, SFX, Music, Ambient, Voiceover; default SFX), same list as Custom Sound. `volume` (0-100, default 100) and `loops` (default 0) match Custom Sound and scale the same way at play time. Done.
 - [x] Custom Sound — `action.custom_sound` (#33)
   - `audio.Play(resource, params?)` where `resource` = `Plugin.resources[name]`, picked via an interim dropdown Control (enumerated from `Plugin.resources` at Register time — a disk file-picker is API-blocked/out of scope). `volume` (1.0)/`loops` (0) pins. `bus` is the shared `audioBus` dropdown (Master, SFX, Music, Ambient, Voiceover; default SFX), resolved to `audio.AudioBus` at play time. Resources are never Unloaded, preload-on-reference via a new generalized `preload(node)` node-type hook (`runtime.lua`'s `PreloadNode`/`PreloadGraph`), called on graph-restore (`Runtime:AddAlert`) and control-commit (`ui/graph.lua`'s new `Editor:setControl`, the one path every Control edit now commits through) — plus an on-demand backstop in `run` itself. BUILD-VERIFY: `Plugin.resources` enumerable via `pairs`, `PluginResource:Load()`, `audio.SoundPlaybackParams` fields.
 - [ ] Text to Speech
@@ -70,7 +73,7 @@ Target: mirror the trigger/notification list from https://github.com/adamk33n3r/
 - [x] Toast — toast notification — `action.toast` (#36) _(was "Overlay" — legacy RuneLite name, renamed)_
   - SELF-DRAWN via Canvas on the #29 effect overlay (not `ui.GroupBox`). `toast.lua`'s ToastStack owns one shared, cap-10-evict-oldest toast stack across every Toast node, 5s default TTL (now overridable per-node via the `hold` config pin, mirroring Popup) / sticky-until-dismissed, same-node re-fire stacks, dismiss clears one node's toasts. Anchor drag/persistence math is unit-tested (`tests/test_toast.lua`); the drag capture mount and `ctx.pin`/`ctx.nodeId` field names are BUILD-VERIFY against the real engine (absent from the sandbox this was built in).
 - [x] Popup — like collection log / league task popup — `action.popup`
-  - SELF-DRAWN. No native popup API (confirmed vs docs); emulated on the always-on overlay (#29), animated in->hold->out over Logic ticks and auto-expiring (only HOLD is configurable, ~4s default). Queue-only. Single `body` data pin; `title`/`icon`/`theme`/`hold` are node-config (Control-only pins). Themes: Parchment (canvas primitive, default), Leagues Gold / Red / Red-Gold, and Leagues 2 Gold / Green / Green-Gold. The cache ribbon sprites are gone, so the image themes assemble `resources/images` (Leagues 1: tiled background, header/footer/side trim, 3-part ribbon; Leagues 2: header panel, footer gem, 3-part ribbon) as `ui.Sprite`s. Curated icon dropdown reuses the enum Control. See `nodes/actions/popup.lua`.
+  - SELF-DRAWN. No native popup API (confirmed vs docs); emulated on the always-on overlay (#29), animated in->hold->out over Logic ticks and auto-expiring (only HOLD is configurable, ~4s default). Queue-only. Single `body` data pin; `title`/`icon`/`theme`/`hold` are node-config (Control-only pins). Themes: Parchment (canvas primitive, default), Leagues Gold / Red / Red-Gold, and Leagues 2 Gold / Green / Green-Gold. The cache ribbon sprites are gone, so the image themes assemble `resources/images` (Leagues 1: tiled background, header/footer/side trim, 3-part ribbon; Leagues 2: header panel, footer gem, 3-part ribbon) as `ui.Sprite`s. Toast, Popup, and InfoBox share one icon list in `src/notification_icons.lua`. Each pin keeps its own enum tag. See `nodes/actions/popup.lua`.
 - [x] Screen Marker — `action.screen_marker`
   - SELF-DRAWN dismiss-only EffectRegistry effect (#29 overlay Canvas): a persistent border box drawn via Canvas `AddOutline`, `thickness` + `color` data pins. The rect is draw-only — a "Draw on screen" button (`ui/screen_marker_capture.lua`) arms a transient full-screen capture overlay (drag corner→corner writes one `{x,y,w,h}` param, pixels, no clamp; Esc cancels), not a typed field and not #18's composite-control framework. Nil rect never fires; concurrency idempotent/Replace (one marker per node, Stack capped at 1; different nodes stack). Done (#39).
 - [x] Object Marker

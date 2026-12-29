@@ -41,19 +41,7 @@ function TestStarterAlerts:setUp()
     PluginPermissions = { httpAccess = 1, trackingAccess = 2, chatAccess = 3 }
     prettyui = nil
     id = {
-        Sprite = {
-            RS3_ICON_CHECK_MARK_24PX_0 = 17127,
-            ICON_STAR_FILL = 12764,
-            COINS = 431,
-            EXCLAMATION_MARK = 937,
-            RS3_ICON_BOSS_COLLECTION_LOG_0 = 15064,
-            ICON_RIBBON_QUESTS_INACTIVE = 6953,
-            RS3_ICON_LEAGUES_TASK_LEVEL_1_ACTIVE = 35246,
-            RS3_ICON_LEAGUES_TASK_LEVEL_2_ACTIVE = 35247,
-            RS3_ICON_LEAGUES_TASK_LEVEL_3_ACTIVE = 35248,
-            RS3_ICON_LEAGUES_TASK_LEVEL_4_ACTIVE = 35249,
-            RS3_ICON_LEAGUES_TASK_LEVEL_5_ACTIVE = 35250,
-        },
+        Sprite = require("sprite_ids").copy(),
         Component = {},
         Sound = {
             TOWN_CRIER_BELL_RING_1 = 3964,
@@ -76,7 +64,10 @@ function TestStarterAlerts:setUp()
     PersistentDB = {
         data = { presets = self.presetsSentinel },
         GetString = function(db, key) return db.data[key] end,
-        SetString = function(db, key, value) db.data[key] = value end,
+        SetString = function(db, key, value)
+            db.data[key] = value
+            return true
+        end,
     }
     dofile(mainPath)
     self.packs = Packs.live()
@@ -84,9 +75,11 @@ function TestStarterAlerts:setUp()
 end
 
 function TestStarterAlerts:tearDown()
+    require("src/watchdog_migrations").Bind(nil)
     require("src/nodes/triggers/resource").SetReader(nil)
     audio = nil
     if Watchdog and Watchdog.Stop then Watchdog.Stop() end
+    Store.ResetWriteQueue()
     for _, name in ipairs(globals) do _G[name] = self.saved[name] end
 end
 
@@ -225,9 +218,9 @@ end
 
 -- Idle XP copies as an ordinary Alert. Client Tick interval 50 steps a Counter
 -- once a second. Compare b defaults to 10 and is a Variable. Do Once starts
--- closed, so the first stretch of idle time stays quiet. An XP drop resets
--- the counter and re-arms Do Once, and its skill filter is the other Variable.
--- Reset terminates, so the drop does not reach the sound.
+-- closed, so the alert does not fire through the first stretch of idle time. An XP
+-- drop resets the counter and re-arms Do Once, and its skill filter is the other
+-- Variable. Reset terminates, so the drop does not reach the sound.
 function TestStarterAlerts:testIdleXpCopiesAnOrdinaryAlert()
     luaunit.assertNotNil(self.packs)
     local groups = PackRows.AlertPresetGroups(self.packs)
@@ -507,7 +500,8 @@ end
 -- True goes through Do Once (startClosed false) to the sound and Screen Flash.
 -- False resets Do Once and stops there. Life flashes red and plays the
 -- ham-base alarm. Prayer keeps the saved blue flash and the klaxon.
--- dismissOn is both.
+-- The flash is not sticky, Cycles is 3, and a Player Input with all three
+-- checks on is wired to Dismiss.
 function TestStarterAlerts:testLowResourceCopiesAnOrdinaryAlert()
     for _, spec in ipairs(LOW_RESOURCES) do
         local preset = self.packs:GetAlertPreset("Watchdog Starter Pack", spec.authorId)
@@ -557,6 +551,7 @@ function TestStarterAlerts:testLowResourceCopiesAnOrdinaryAlert()
             "std.doonce",
             "std.math",
             "std.math",
+            "trigger.player_input",
             "trigger.resource_changed",
         })
         local resource = onlyNode(live, "trigger.resource_changed")
@@ -565,6 +560,7 @@ function TestStarterAlerts:testLowResourceCopiesAnOrdinaryAlert()
         local once = onlyNode(live, "std.doonce")
         local sound = onlyNode(live, "action.sound")
         local flash = onlyNode(live, "action.screen_flash")
+        local input = onlyNode(live, "trigger.player_input")
 
         luaunit.assertEquals(live:GetControl(resource, "resource"), spec.resource)
         luaunit.assertEquals(live:GetControl(mark.nodeId, "operation"), "*")
@@ -574,7 +570,12 @@ function TestStarterAlerts:testLowResourceCopiesAnOrdinaryAlert()
         luaunit.assertEquals(live:GetControl(compare, "operation"), "<=")
         luaunit.assertEquals(live:GetControl(once, "startClosed"), false)
         luaunit.assertEquals(live:GetControl(sound, "soundId"), spec.soundId)
-        luaunit.assertEquals(live:GetControl(flash, "dismissOn"), "both")
+        luaunit.assertEquals(live:GetControl(flash, "sticky"), false)
+        luaunit.assertEquals(live:GetControl(flash, "cycles"), 3)
+        luaunit.assertNil(live:GetControl(flash, "dismissOn"))
+        luaunit.assertEquals(live:GetControl(input, "mouseMove"), true)
+        luaunit.assertEquals(live:GetControl(input, "keyboard"), true)
+        luaunit.assertEquals(live:GetControl(input, "mouseClick"), true)
         luaunit.assertEquals(live:GetControl(flash, "color"), spec.flash)
         luaunit.assertEquals(live:GetControl(flash, "inShape"), "instant")
         luaunit.assertEquals(live:GetControl(flash, "outShape"), "instant")
@@ -591,11 +592,12 @@ function TestStarterAlerts:testLowResourceCopiesAnOrdinaryAlert()
             string.format("%d.false->%d.reset", branch, once),
             string.format("%d.out->%d.in", once, sound),
             string.format("%d.out->%d.show", once, flash),
+            string.format("%d.out->%d.dismiss", input, flash),
         }
         table.sort(expectedWires)
         luaunit.assertEquals(sortedWires(live), expectedWires)
 
-        luaunit.assertEquals(#entry.layout, 8)
+        luaunit.assertEquals(#entry.layout, 9)
         local seen = {}
         for _, pos in ipairs(entry.layout) do
             luaunit.assertNil(seen[pos.id])
@@ -611,7 +613,8 @@ function TestStarterAlerts:testLowResourceCopiesAnOrdinaryAlert()
         luaunit.assertEquals(layout[once], { x = 326, y = 328 })
         luaunit.assertEquals(layout[sound], { x = 605, y = 143 })
         luaunit.assertEquals(layout[flash], { x = 605, y = 328 })
-        for _, id in ipairs({ resource, mark.nodeId, percentNode.id, compare, branch, once, sound, flash }) do
+        luaunit.assertEquals(layout[input], { x = 355, y = 328 })
+        for _, id in ipairs({ resource, mark.nodeId, percentNode.id, compare, branch, once, sound, flash, input }) do
             luaunit.assertEquals(seen[id], true)
         end
     end
@@ -619,7 +622,7 @@ end
 
 -- Worked pool: max 1000 and percent 25 meet at current 250.
 -- 250 is still on the line, because the compare is <=. 251 recovers.
--- 0 <= 0, so an empty pool alarms. The first sample stays silent.
+-- 0 <= 0, so an empty pool alarms. The first sample does not fire.
 local function transmitVar(events, id)
     events:Push("VarTransmit", { var = { id = id, oldValue = -1, newValue = -2 } })
 end

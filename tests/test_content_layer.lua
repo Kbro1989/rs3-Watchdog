@@ -39,13 +39,15 @@ function TestContentLayer:setUp()
     local test = self
     local function component(kind, parent)
         local node = { kind = kind, parent = parent, hooks = {}, destroyed = false, children = {} }
-        function node:SetPos(x, y)
+        function node:SetPos(x, y, xAnchor)
             self.x = x
             self.y = y
+            self.xAnchor = xAnchor
         end
-        function node:SetSize(w, h)
+        function node:SetSize(w, h, widthAnchor)
             self.w = w
             self.h = h
+            self.widthAnchor = widthAnchor
         end
         function node:Subscribe(hook, fn)
             self.hooks[hook] = fn
@@ -143,7 +145,7 @@ end
 -- 0xRRGGBBAA red. Matches the restricted title in hub_layers.lua.
 local RESTRICTED_RGBA = 255 * 0x1000000 + 48 * 0x10000 + 48 * 0x100 + 255
 local TEXT_RGBA = 220 * 0x1000000 + 222 * 0x10000 + 230 * 0x100 + 255
-local RESTRICTED_DETAIL = "In a restricted area, Watchdog will not trigger Spawn, Game Message, or Location triggers."
+local RESTRICTED_DETAIL = "In a restricted area, Watchdog will not trigger NPC spawns, Game Message, or Location triggers."
 
 function TestContentLayer:assertRestrictedLine(line)
     luaunit.assertEquals(line.content, "In Restricted Area")
@@ -176,8 +178,9 @@ function TestContentLayer:testFillWhileRestrictedShowsRestrictedUnderToggle()
     self:installAreas(true)
     self:showContent()
     local buttons = live(self.parent, "button")
-    luaunit.assertEquals(#buttons, 2)
+    luaunit.assertEquals(#buttons, 3)
     luaunit.assertEquals(buttons[2].label, "Reset All Popups")
+    luaunit.assertEquals(buttons[3].label, "Reset Positions")
     local button = self:button()
     luaunit.assertEquals(button.label, "Toggle")
     button.hooks["ONBUTTONPRESSED"]()
@@ -229,17 +232,49 @@ end
 function TestContentLayer:testRefillReplacesTheResetButton()
     self:showContent()
     local first = self:resetButton()
+    local firstPositions = self:positionsButton()
     self:showContent()
     luaunit.assertTrue(first.destroyed)
-    luaunit.assertEquals(#live(self.parent, "button"), 2)
+    luaunit.assertTrue(firstPositions.destroyed)
+    luaunit.assertEquals(#live(self.parent, "button"), 3)
     luaunit.assertFalse(self:resetButton().destroyed)
+    luaunit.assertFalse(self:positionsButton().destroyed)
 end
 
 function TestContentLayer:testStopDestroysTheResetButton()
     self:showContent()
     local reset = self:resetButton()
+    local positions = self:positionsButton()
     HubLayers.Stop()
     luaunit.assertTrue(reset.destroyed)
+    luaunit.assertTrue(positions.destroyed)
+end
+
+function TestContentLayer:positionsButton()
+    for _, button in ipairs(live(self.parent, "button")) do
+        if button.label == "Reset Positions" then return button end
+    end
+    error("Reset Positions button missing")
+end
+
+function TestContentLayer:testResetPositionsSitsBesidePopupsAndFires()
+    local calls = 0
+    HubLayers.SetResetPositions(function()
+        calls = calls + 1
+    end)
+    self:showContent()
+    local popups = self:resetButton()
+    local positions = self:positionsButton()
+    luaunit.assertEquals(positions.y, popups.y)
+    luaunit.assertEquals(popups.x, 12)
+    luaunit.assertNil(popups.xAnchor)
+    luaunit.assertEquals(popups.widthAnchor, 0.5)
+    luaunit.assertEquals(positions.x, 2)
+    luaunit.assertEquals(positions.xAnchor, 0.5)
+    luaunit.assertEquals(positions.widthAnchor, 0.5)
+    luaunit.assertEquals(positions.w, popups.w)
+    positions.hooks["ONBUTTONPRESSED"]()
+    luaunit.assertEquals(calls, 1)
 end
 
 function TestContentLayer:testFillWhileNotRestrictedShowsNoRestrictedCopy()
@@ -369,13 +404,39 @@ function TestContentLayer:testSettingsLayerDoesNotShowRestricted()
                 end
                 function view:AddKeybindField(options)
                     test.keybindOptions = options
-                    return { Destroy = function() end, CancelListening = function() end }
+                    local field = {
+                        value = options.value,
+                        Destroy = function() end,
+                        CancelListening = function() end,
+                    }
+                    function field:SetValue(value, notify)
+                        self.value = value
+                        if notify == true and options.onChange ~= nil then
+                            options.onChange(self, value)
+                        end
+                    end
+                    test.keybindField = field
+                    return field
+                end
+                function view:AddSimpleButton(label, action, options)
+                    test.clearButton = {
+                        label = label,
+                        action = action,
+                        options = options,
+                        Destroy = function() end,
+                    }
+                    return test.clearButton
                 end
                 function view:AddCheckboxButton(choices)
                     test.checkboxChoices = choices
                     return { Destroy = function() end }
                 end
                 return view
+            end,
+        },
+        SimpleButton = {
+            getSize = function()
+                return 56, 24
             end,
         },
     }
@@ -398,14 +459,88 @@ function TestContentLayer:testSettingsLayerDoesNotShowRestricted()
     luaunit.assertEquals(contents, {
         "Manager key",
         "Restricted areas",
-        "While you are in a restricted area, Watchdog will not trigger Spawn, Game Message, or Location triggers.",
+        "While you are in a restricted area, Watchdog will not trigger NPC spawns, Game Message, or Location triggers.",
         "Chat permission: granted",
         "Tracking permission: granted",
     })
     luaunit.assertEquals(self.keybindOptions.value, { 66 })
     luaunit.assertEquals(self.keybindOptions.defaultValue, { 66 })
+    luaunit.assertEquals(self.keybindOptions.widthAnchor, 1)
+    luaunit.assertEquals(self.clearButton.label, "Clear")
+    luaunit.assertTrue(self.clearButton.options.inline)
     luaunit.assertEquals(self.checkboxChoices[1].text, "Lock infobox and toasts")
     luaunit.assertFalse(self.checkboxChoices[1].selected)
+end
+
+function TestContentLayer:testClearButtonUnbindsTheManagerKey()
+    _G.PluginPermissions = { chatAccess = "chatAccess", trackingAccess = "trackingAccess" }
+    _G.Plugin = {
+        HasPermission = function()
+            return true
+        end,
+    }
+    _G.GameKey = { F8 = 66 }
+    local store = {}
+    _G.PersistentDB = {
+        GetString = function(_, key) return store[key] end,
+        SetString = function(_, key, value)
+            store[key] = value
+            return true
+        end,
+    }
+    _G.LibNodeGraph = { Json = require("json") }
+    local test = self
+    _G.prettyui = {
+        SimpleView = {
+            new = function()
+                local view = { Destroy = function() end }
+                function view:AddText() end
+                function view:AddTitle() end
+                function view:AddKeybindField(options)
+                    local field = {
+                        value = options.value,
+                        Destroy = function() end,
+                        CancelListening = function() end,
+                    }
+                    function field:SetValue(value, notify)
+                        self.value = value
+                        if notify == true and options.onChange ~= nil then
+                            options.onChange(self, value)
+                        end
+                    end
+                    test.keybindField = field
+                    return field
+                end
+                function view:AddSimpleButton(label, action, options)
+                    test.clearButton = {
+                        label = label,
+                        action = action,
+                        options = options,
+                        Destroy = function() end,
+                    }
+                    return test.clearButton
+                end
+                function view:AddCheckboxButton()
+                    return { Destroy = function() end }
+                end
+                return view
+            end,
+        },
+        SimpleButton = {
+            getSize = function()
+                return 56, 24
+            end,
+        },
+    }
+    HubLayers.LoadPrefs(true)
+    self:installAreas(true)
+    self.onSettings({ component = { children = {} } })
+    luaunit.assertEquals(HubLayers.ShellKeys(), { 66 })
+    self.clearButton.action()
+    luaunit.assertEquals(self.keybindField.value, {})
+    luaunit.assertEquals(HubLayers.ShellKeys(), {})
+    HubLayers.LoadPrefs(true)
+    luaunit.assertEquals(HubLayers.ShellKeys(), {})
 end
 
 function TestContentLayer:testEmptyShellKeyStaysEmpty()
@@ -413,7 +548,10 @@ function TestContentLayer:testEmptyShellKeyStaysEmpty()
     _G.GameKey = { F8 = 66 }
     _G.PersistentDB = {
         GetString = function(_, key) return store[key] end,
-        SetString = function(_, key, value) store[key] = value end,
+        SetString = function(_, key, value)
+            store[key] = value
+            return true
+        end,
     }
     _G.LibNodeGraph = { Json = require("json") }
     HubLayers.LoadPrefs(true)
@@ -424,6 +562,38 @@ function TestContentLayer:testEmptyShellKeyStaysEmpty()
     HubLayers.SetPositionsLocked(true)
     HubLayers.LoadPrefs(true)
     luaunit.assertTrue(HubLayers.PositionsLocked())
+end
+
+function TestContentLayer:testFailedShellKeyWriteLeavesThePreviousBytesAndOnlyLogs()
+    local store = { watchdog_shell_key = "[66]" }
+    local logged = {}
+    local windows = 0
+    local savedLog = log
+    local savedPretty = prettyui
+    log = function(message) logged[#logged + 1] = tostring(message) end
+    prettyui = {
+        Window = {
+            new = function()
+                windows = windows + 1
+                return {}
+            end,
+        },
+    }
+    _G.GameKey = { F8 = 66 }
+    _G.PersistentDB = {
+        GetString = function(_, key) return store[key] end,
+        SetString = function() return false end,
+    }
+    _G.LibNodeGraph = { Json = require("json") }
+
+    HubLayers.LoadPrefs(true)
+    HubLayers.SetShellKeys({})
+
+    log = savedLog
+    prettyui = savedPretty
+    luaunit.assertEquals(store.watchdog_shell_key, "[66]")
+    luaunit.assertEquals(windows, 0)
+    luaunit.assertStrContains(table.concat(logged, "\n"), "watchdog_shell_key")
 end
 
 function TestContentLayer:testRestrictedAreasIsARequiredDependency()
@@ -439,6 +609,85 @@ function TestContentLayer:testRestrictedAreasIsARequiredDependency()
     luaunit.assertNotNil(required)
     luaunit.assertNotNil(required:find('"RestrictedAreas": "RestrictedAreas"', 1, true))
     luaunit.assertNil(optional:find("RestrictedAreas", 1, true))
+end
+
+function TestContentLayer:hidePanel()
+    self.parent.visibleGlobal = false
+end
+
+function TestContentLayer:showPanel()
+    self.parent.visibleGlobal = true
+end
+
+-- The client removes the previous plugin's widgets before presenting another.
+function TestContentLayer:clientTakesContent()
+    local kept = self.parent.children
+    for _, child in ipairs(kept) do
+        child.parent = nil
+    end
+    self.parent.children = {}
+    return kept
+end
+
+function TestContentLayer:testHiddenPanelShowsTheLineOnTheNextRestrictedEvent()
+    self:installAreas(false)
+    self:showContent()
+    local name = self:listenerName()
+    self:hidePanel()
+    self:callback()(true)
+    luaunit.assertEquals(self:texts(), {})
+    luaunit.assertNotNil(_G.RestrictedAreas.listeners[name])
+    luaunit.assertEquals(#live(self.parent, "button"), 3)
+    self:showPanel()
+    self:callback()(true)
+    self:assertRestrictedCopy(self:texts())
+end
+
+function TestContentLayer:testLeavingRestrictedWhileHiddenWaitsUntilShown()
+    self:installAreas(true)
+    self:showContent()
+    local line = self:texts()[1]
+    local detail = self:texts()[2]
+    self:hidePanel()
+    self:callback()(false)
+    luaunit.assertFalse(line.destroyed)
+    luaunit.assertFalse(detail.destroyed)
+    self:assertRestrictedCopy(self:texts())
+    self:showPanel()
+    self:callback()(false)
+    luaunit.assertEquals(self:texts(), {})
+    luaunit.assertTrue(line.destroyed)
+    luaunit.assertTrue(detail.destroyed)
+end
+
+function TestContentLayer:testOtherPluginPanelDoesNotGainTheRestrictedLine()
+    self:installAreas(false)
+    self:showContent()
+    local name = self:listenerName()
+    local kept = self:clientTakesContent()
+    self:callback()(true)
+    luaunit.assertEquals(self.parent.children, {})
+    luaunit.assertNotNil(_G.RestrictedAreas.listeners[name])
+    for _, child in ipairs(kept) do
+        luaunit.assertFalse(child.destroyed)
+    end
+    _G.RestrictedAreas.answer = true
+    self:showContent()
+    self:assertRestrictedCopy(self:texts())
+    luaunit.assertEquals(#live(self.parent, "button"), 3)
+end
+
+function TestContentLayer:testRestrictedCallbackOnAnotherPluginDoesNotPaint()
+    self:installAreas(true)
+    self:showContent()
+    local name = self:listenerName()
+    local kept = self:clientTakesContent()
+    self:callback()(false)
+    luaunit.assertEquals(self.parent.children, {})
+    for _, child in ipairs(kept) do
+        luaunit.assertFalse(child.destroyed)
+    end
+    luaunit.assertNotNil(_G.RestrictedAreas.listeners[name])
 end
 
 function TestContentLayer:testStayingRestrictedKeepsTheSameLine()

@@ -8,6 +8,9 @@ local Presets = require("src/presets")
 local Packs = require("src/packs")
 local PackRows = require("src/pack_rows")
 local PresetVariableDialog = require("src/ui/preset_variable_dialog")
+local WatchdogMigrations = require("src/watchdog_migrations")
+local ChatPermission = require("src/nodes/chat_permission")
+local ChatPermissionNotice = require("src/ui/chat_permission_notice")
 
 local PresetNewAlertDialog = {}
 
@@ -18,8 +21,8 @@ local function presetHasVariables(preset)
 end
 
 -- Calls the Variable dialog for a preset that has variables. It does not
--- decide Sound Effect answers itself. onCreated is how main opens the Editor
--- after a create. This dialog does not show the Editor.
+-- decide Sound Effect answers itself. onCreated receives the create result.
+-- This dialog does not show the Editor.
 ---@param parent any
 ---@param opts PresetDialogs.NewAlertOpts|nil
 ---@return nil
@@ -28,6 +31,7 @@ function PresetNewAlertDialog.mountNewAlert(parent, opts)
     local feedback
     local body = {}
     local alertWin
+    local alertDialog
     local fillList, beginRename, beginDelete
 
     -- Captured at this open. A later registration does not rebuild an open dialog.
@@ -38,8 +42,15 @@ function PresetNewAlertDialog.mountNewAlert(parent, opts)
         offered = PackRows.AlertPresetGroups(livePacks)
     end
 
-    local function deliver(result, id, err)
-        if id ~= nil and opts.onCreated ~= nil then opts.onCreated(result) end
+    local function deliver(result, id, err, graph)
+        if id == nil then return nil, err end
+        if opts.onCreated ~= nil then opts.onCreated(result) end
+        if alertDialog ~= nil then
+            pcall(function() alertDialog:Destroy() end)
+        end
+        if ChatPermission.GraphRequires(graph) and not ChatPermission.Granted() then
+            ChatPermissionNotice.mount(parent, "This alert includes a Game Message or Player Chat node.")
+        end
         return id, err
     end
 
@@ -97,23 +108,61 @@ function PresetNewAlertDialog.mountNewAlert(parent, opts)
         return width
     end
 
+    local function showCreateError(err)
+        if feedback ~= nil then
+            feedback.content = err or "Could not create the alert."
+        end
+    end
+
+    local function mountVariableDialog(captured, create)
+        PresetVariableDialog.mountVariables(parent, {
+            preset = captured,
+            registry = opts.registry,
+            onCreate = function(answers)
+                return create(answers)
+            end,
+        })
+    end
+
+    -- Step 2 can drop a mark. A cursor this build does not know fails here,
+    -- instead of opening the variable dialog.
     ---@param captured Watchdog.Preset|Watchdog.PackAlertPreset
     ---@param create fun(answers: any[]|nil): integer|nil, string|nil
     local function openPreset(captured, create)
-        if presetHasVariables(captured) then
-            PresetVariableDialog.mountVariables(parent, {
-                preset = captured,
-                registry = opts.registry,
-                onCreate = function(answers)
-                    return create(answers)
-                end,
-            })
+        if not presetHasVariables(captured) then
+            local id, err = create(nil)
+            if id == nil and err ~= "variables" then
+                showCreateError(err)
+            end
             return
         end
-        local id, err = create(nil)
-        if id == nil and err ~= "variables" and feedback ~= nil then
-            feedback.content = err or "Could not create the alert."
+        if opts.registry ~= nil
+            and LibNodeGraph ~= nil
+            and LibNodeGraph.Deserialize ~= nil
+            and type(captured.graph) == "table"
+        then
+            local graph = WatchdogMigrations.TryDeserialize(captured.graph, opts.registry, {
+                onUnknown = "placeholder",
+                layout = captured.layout,
+                context = { variables = captured.variables },
+            })
+            if graph == nil then
+                showCreateError("Could not copy the preset graph.")
+                return
+            end
         end
+        if not presetHasVariables(captured) then
+            local id, err = create(nil)
+            if err == "variables" then
+                mountVariableDialog(captured, create)
+                return
+            end
+            if id == nil then
+                showCreateError(err)
+            end
+            return
+        end
+        mountVariableDialog(captured, create)
     end
 
     beginRename = function(preset)
@@ -204,7 +253,8 @@ function PresetNewAlertDialog.mountNewAlert(parent, opts)
                             if opts.onFromPreset == nil then
                                 return nil, "Could not create the alert."
                             end
-                            return deliver(opts.onFromPreset(captured.id, answers))
+                            local result, id, err = opts.onFromPreset(captured.id, answers)
+                            return deliver(result, id, err, captured.graph)
                         end)
                     end, {
                         width = width,
@@ -240,7 +290,8 @@ function PresetNewAlertDialog.mountNewAlert(parent, opts)
                                 if opts.onFromAlertPreset == nil then
                                     return nil, "Could not create the alert."
                                 end
-                                return deliver(opts.onFromAlertPreset(captured, answers))
+                                local result, id, err = opts.onFromAlertPreset(captured, answers)
+                                return deliver(result, id, err, captured.graph)
                             end)
                         end, {
                             width = width,
@@ -253,7 +304,7 @@ function PresetNewAlertDialog.mountNewAlert(parent, opts)
         feedback = remember(host:AddText(""))
     end
 
-    Dialog.mount(parent, {
+    alertDialog = Dialog.mount(parent, {
         title = "New alert",
         width = 400,
         height = 420,

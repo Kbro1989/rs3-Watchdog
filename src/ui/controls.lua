@@ -6,6 +6,7 @@ local ModeControl    = require("src/ui/controls/mode")
 local NumberField    = require("src/ui/widgets/number_field")
 local TextField      = require("src/ui/widgets/text_field")
 local ControlKinds   = require("src/ui/control_kinds")
+local NotificationIcons = require("src/notification_icons")
 
 local Controls = {}
 
@@ -113,16 +114,7 @@ Controls.Register("color", { widget = "swatch" })
 
 Controls.Register("toastIcon", {
     widget = "enum",
-    choices = {
-        { value = nil,   label = "None" },
-        { value = 17127, label = "Tick / checkmark" },
-        { value = 21747, label = "Green checkmark" },
-        { value = 12764, label = "Star (filled)" },
-        { value = 431,   label = "Coins" },
-        { value = 937,   label = "Exclamation / alert" },
-        { value = 6953,  label = "Quest (ribbon)" },
-        { value = 15064, label = "Collection log" },
-    },
+    choices = NotificationIcons.Choices(),
 })
 
 return Controls

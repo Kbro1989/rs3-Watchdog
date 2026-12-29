@@ -1,6 +1,6 @@
 -- export.lua - copy-paste transfer envelope `{ schemaVersion, pluginVersion, entries }`.
 -- TreeEntry `id` is omitted on export. Import is append-only (never merge-by-name):
--- decode, reject a forward schemaVersion, mint ids, migrate, append at scope root.
+-- decode, reject a forward schemaVersion, mint ids, deserialize, append at scope root.
 --
 -- The paste field holds 9,999 bytes. JSON that fits is the paste: it stays readable,
 -- and a noisy payload's WD1 token can be longer than the JSON (base64 expands a
@@ -10,6 +10,8 @@
 local Store = require("src/store")
 local Compress = require("src/compress")
 local Text = require("src/text")
+local ChatPermission = require("src/nodes/chat_permission")
+local WatchdogMigrations = require("src/watchdog_migrations")
 
 local Export = {}
 
@@ -17,7 +19,7 @@ local Export = {}
 Export.SCHEMA_VERSION = 1
 
 -- Written on every export; never read, never branched on.
-Export.PLUGIN_VERSION = "1.0.0"
+Export.PLUGIN_VERSION = "1.1.0"
 
 -- ui.InputField hard cap. Guarded as UTF-8 bytes with no margin.
 Export.MAX_BYTES = 9999
@@ -39,7 +41,10 @@ Export.MAX_BYTES = 9999
 ---@field entryCount integer
 ---@field unknownCount integer
 ---@field unknownTypes string[]
+---@field hasChatNode boolean
 ---@field message string|nil
+---@field pending boolean|nil  # true when the keys commit on later logic ticks
+---@field live Watchdog.RestoredAlert[]  # graphs this import already built
 
 ---@return LibNodeGraph.Codec|nil
 local function codec()
@@ -205,37 +210,87 @@ local function materializeEntry(doc, used, exportEntry)
     }
 end
 
----@param version integer|nil
----@param entries Watchdog.Entry[]
----@return Watchdog.Entry[]
-local function migrateEntries(version, entries)
-    -- Envelope schemaVersion already gated; keep this hook so Import stays mint-then-migrate.
-    local _ = version
-    return entries
+---@param arr Watchdog.LayoutArray|nil
+---@return Watchdog.Layout
+local function layoutMap(arr)
+    local layout = {}
+    for _, item in ipairs(arr or {}) do
+        if type(item) == "table" and item.id ~= nil then
+            layout[item.id] = { x = item.x or 0, y = item.y or 0 }
+        end
+    end
+    return layout
 end
 
----@param entry Watchdog.Entry
----@param registry LibNodeGraph.Registry
+---@param graph LibNodeGraph.Graph|nil
 ---@param types table<string, boolean>
----@param counts integer[]  # counts[1] = total unknown nodes
-local function collectUnknown(entry, registry, types, counts)
-    if entry.kind == "alert" and entry.graph ~= nil and LibNodeGraph ~= nil then
-        local ok, graph = pcall(function()
-            return LibNodeGraph.Deserialize(entry.graph, registry, { onUnknown = "placeholder" })
-        end)
-        if ok and graph ~= nil then
-            for _, node in pairs(graph.nodes or {}) do
-                if node.typeKey == LibNodeGraph.UNKNOWN_TYPE and node.unknown ~= nil then
-                    counts[1] = counts[1] + 1
-                    local t = node.unknown.type
-                    if type(t) == "string" then types[t] = true end
+---@param counts integer[]
+local function noteUnknown(graph, types, counts)
+    if graph == nil or LibNodeGraph == nil then return end
+    for _, node in pairs(graph.nodes or {}) do
+        if node.typeKey == LibNodeGraph.UNKNOWN_TYPE and node.unknown ~= nil then
+            counts[1] = counts[1] + 1
+            local t = node.unknown.type
+            if type(t) == "string" then types[t] = true end
+        end
+    end
+end
+
+-- The schema gate already ran. Only the minted paste is deserialized.
+-- Entries that were already in the scope are not in this list. A nil graph
+-- stays on the entry as the restored paste.
+---@param entries Watchdog.Entry[]
+---@param registry LibNodeGraph.Registry|nil
+---@param live Watchdog.RestoredAlert[]
+---@param types table<string, boolean>
+---@param counts integer[]
+local function deserializeEntries(entries, registry, live, types, counts)
+    if registry == nil or LibNodeGraph == nil or LibNodeGraph.Deserialize == nil then return end
+    for _, entry in ipairs(entries or {}) do
+        if type(entry) == "table" then
+            if entry.kind == "alert" and type(entry.graph) == "table" then
+                local graph = WatchdogMigrations.Deserialize(entry.graph, registry, {
+                    onUnknown = "placeholder",
+                    layout = entry.layout,
+                })
+                if graph ~= nil then
+                    Text.StripGraphText(graph)
+                    live[#live + 1] = {
+                        id = entry.id,
+                        name = entry.name,
+                        graph = graph,
+                        layout = layoutMap(entry.layout),
+                        enabled = entry.enabled ~= false,
+                    }
+                    noteUnknown(graph, types, counts)
                 end
+            end
+            if entry.children ~= nil then
+                deserializeEntries(entry.children, registry, live, types, counts)
             end
         end
     end
-    for _, child in ipairs(entry.children or {}) do
-        collectUnknown(child, registry, types, counts)
+end
+
+---@param entry Watchdog.Entry
+---@return boolean
+local function entryHasChatNode(entry)
+    if entry.kind == "alert" and ChatPermission.GraphRequires(entry.graph) then
+        return true
     end
+    for _, child in ipairs(entry.children or {}) do
+        if entryHasChatNode(child) then return true end
+    end
+    return false
+end
+
+---@param entries Watchdog.Entry[]
+---@return boolean
+local function entriesHaveChatNode(entries)
+    for _, entry in ipairs(entries) do
+        if entryHasChatNode(entry) then return true end
+    end
+    return false
 end
 
 ---@param entryCount integer
@@ -290,21 +345,16 @@ function Export.Import(doc, text, opts)
         minted[i] = materializeEntry(doc, used, exportEntry)
     end
 
-    minted = migrateEntries(envelope.schemaVersion, minted)
+    local unknownTypesSet = {}
+    local counts = { 0 }
+    local live = {}
+    deserializeEntries(minted, opts and opts.registry, live, unknownTypesSet, counts)
 
-    -- Append only after materialize+migrate succeed - import is atomic.
+    -- Append only after materialize and Deserialize succeed. Import is atomic.
     for _, entry in ipairs(minted) do
         Store.InsertEntry(doc, entry, nil)
     end
 
-    local unknownTypesSet = {}
-    local counts = { 0 }
-    local registry = opts and opts.registry
-    if registry ~= nil then
-        for _, entry in ipairs(minted) do
-            collectUnknown(entry, registry, unknownTypesSet, counts)
-        end
-    end
     local unknownTypes = {}
     for t in pairs(unknownTypesSet) do
         unknownTypes[#unknownTypes + 1] = t
@@ -315,7 +365,9 @@ function Export.Import(doc, text, opts)
         entryCount = #minted,
         unknownCount = counts[1],
         unknownTypes = unknownTypes,
+        hasChatNode = entriesHaveChatNode(minted),
         message = formatReportMessage(#minted, counts[1], unknownTypes),
+        live = live,
     }
     return true, report
 end

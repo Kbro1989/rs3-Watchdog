@@ -31,15 +31,15 @@ The name a plugin is declared under in a dependency map — the same string the 
 _Avoid_: Folder, mod id, plugin name (those can differ from this)
 
 **Settings layer**:
-The Plugin Hub manage-tab page for this plugin. Watchdog's page holds the manager key, a lock for the infobox and toasts, a note on what a restricted area changes, and whether the chat and tracking permissions are granted. It holds no per-alert settings. The lock keeps the infobox and toasts from being dragged, and clicks on them reach the game. The player-facing name for the window is manager.
+The Plugin Hub manage-tab page for this plugin. Watchdog's page holds the manager key, a Clear button to the right of that field, a lock for the infobox and toasts, a note titled Restricted areas that reads "While you are in a restricted area, Watchdog will not trigger NPC spawns, Game Message, or Location triggers.", and whether the chat and tracking permissions are granted. It holds no per-alert settings. The lock keeps the infobox and toasts from being dragged, and clicks on them reach the game. The player-facing name for the window is manager.
 _Avoid_: Options menu, config screen, the Alert Manager
 
 **Content layer**:
-The in-game panel for this plugin. The player places it, including beside the inventory, and it stays on screen while playing. Watchdog's panel has a button labeled Toggle that opens and closes the manager. The button stays pressed while the manager is open. Closing it from the title bar or with the manager key releases the button, and opening it with the manager key presses the button. An Object Marker capture tucks the window and leaves the button pressed. While the player is Restricted, a line under that button reads In Restricted Area, in red, and a description under it says nearby spawns, game messages, and spots you chose will not alert you, while other alerts still work. Otherwise the panel is only the button. The panel reads the current answer when it is shown, and then follows Restricted changes.
+The in-game panel for this plugin. The player places it, including beside the inventory, and it stays on screen while playing. Watchdog's panel has a button labeled Toggle that opens and closes the manager. The button stays pressed while the manager is open. Closing it from the title bar or with the manager key releases the button, and opening it with the manager key presses the button. An Object Marker capture tucks the window and leaves the button pressed. Under Toggle, one row holds Reset All Popups and Reset Positions. Reset All Popups clears one-shot notices. Reset Positions puts the infobox and the toasts back where they start, and that place is kept. While the player is Restricted, a line under the buttons reads In Restricted Area, in red, and a description under it reads "In a restricted area, Watchdog will not trigger NPC spawns, Game Message, or Location triggers." Otherwise the panel is only the buttons. The panel reads the current answer when it is shown, and follows Restricted changes only while that panel is the one on screen.
 _Avoid_: Settings layer (the manage-tab page)
 
 **Manager**:
-The window the player opens to work with alerts. The settings page calls the key that opens it the manager key. That key and the content-layer Toggle both open it. The key defaults to F8. Clearing it on the settings page leaves that key free, and the Toggle button still opens the manager. While an Object Marker capture is armed, the gesture cancels the capture and leaves the manager where it is.
+The window the player opens to work with alerts. The settings page calls the key that opens it the manager key. That key and the content-layer Toggle both open it. The key defaults to F8. The Clear button on the settings page leaves that key free, and the Toggle button still opens the manager. While an Object Marker capture is armed, the gesture cancels the capture and leaves the manager where it is.
 _Avoid_: shell, Open, launch
 
 ## Packs
@@ -73,7 +73,7 @@ Audio shipped inside Watchdog and offered on the Custom Sound node beside pack a
 _Avoid_: Pack audio file, custom audio file, resource
 
 **Alert Preset**:
-A Preset a Pack contributes, offered beside the Preset library while that Pack is registered. It is not a row in that library. The author assigns an author id for that contribution. That author id is not the Preset id. The player adds a copy, which is then an ordinary Alert, and that copy does not keep the author id. The snapshot is a Preset: name, serialized graph, layout, and Variables.
+A Preset a Pack contributes, offered beside the Preset library while that Pack is registered. It is not a row in that library. The author assigns an author id for that contribution. That author id is not the Preset id. The player adds a copy, which is then an ordinary Alert, and that copy does not keep the author id. The New alert dialog closes, and the copy is on the alert list. Creating an Alert from that copy shows the same chat-permission dialog as creating one from a Preset. The snapshot is a Preset: name, serialized graph, layout, and Variables.
 _Avoid_: Import (that is the paste-an-export dialog); a second template type; a Preset library row
 
 ## Language
@@ -124,10 +124,11 @@ _Avoid_: Positions (as a concept name), coordinates, placement, arrangement
 
 **Store**:
 Watchdog's persistence backend (`store.lua`): saves and restores alerts via `PersistentDB`.
-LibNodeGraph never persists (it owns only tables/strings, ADR-0007); the Store is the consumer
+Every PersistentDB read and write goes through the Store. LibNodeGraph never persists (it owns only tables/strings, ADR-0007); the Store is the consumer
 half. It bundles the engine's serialized structure with the UI-only Layout into each alert
-**Entry** and writes a whole Scope's **Entry** tree as one JSON string under its **Bucket** key
-(see the Alert Manager section). The `global` Bucket + Entry tree landed in #86; the persisted
+**Entry**. The Store writes the scope tree apart from each Alert's graph and Layout
+([ADR 0022](docs/adr/0022-alert-graphs-are-their-own-keys.md)). See Bucket.
+The `global` Bucket + Entry tree landed in #86; the persisted
 `current` pointer is gone — the Editor now constructs unbound and the Manager binds it to an alert
 on open (#80/#90), so a reload lands on the Manager. Every Store operation keys on the Entry `id`,
 never name. Bucket I/O is key-parametrized: `Store.Load`/`Store.Save` are the `global` shorthands
@@ -208,7 +209,7 @@ palette.
 _Avoid_: Catalog, menu, context menu, MiniMenu, node browser
 
 **Unavailable**:
-A Palette row that is shown and cannot be placed. It is dim, it does not highlight, and the reason is drawn after the name. Drag-to-Create does not list these rows. A gate can put a real node type into this state. While chat permission is off, the Game Message trigger, the Player Chat trigger, and the Game Message action each show "needs chat permission". Shortest Path shows "needs Shortest Path" while that plugin is absent. The type stays registered, so a node already on a graph remains. A fire of the Game Message action or Shortest Path does nothing while its gate is closed. The client delivers ChatMessage only when chat permission is granted, so those two triggers stay quiet until then. When the gate opens, the row can be placed again and the next fire runs. Rows whose API does not exist yet stay Unavailable permanently.
+A Palette row that is shown and cannot be placed. It is dim, it does not highlight, and the reason is drawn after the name. Drag-to-Create does not list these rows. A gate can put a real node type into this state. While chat permission is off, the Game Message trigger, the Player Chat trigger, and the Game Message action each show "needs chat permission". Shortest Path shows "needs Shortest Path" while that plugin is absent. The type stays registered, so a node already on a graph remains. A fire of the Game Message action or Shortest Path does nothing while its gate is closed. The client delivers ChatMessage only when chat permission is granted, so those two triggers do not fire until then. When the gate opens, the row can be placed again and the next fire runs. Rows whose API does not exist yet stay Unavailable permanently.
 _Avoid_: Disabled, hidden, greyed out
 
 **Drag-to-Create**:
@@ -418,7 +419,10 @@ _Avoid_: Name toggle; the Manager checkbox, which flips one Entry by id
 
 **Preset**:
 A player-saved snapshot of one Alert that can be instantiated into a new Alert. Not an Entry,
-and not tied to the Alerts created from it.
+and not tied to the Alerts created from it. The New alert dialog closes, and the new Alert is on the alert list. Instantiating one shows the chat-permission dialog
+when the snapshot contains a Game Message trigger, a Player Chat trigger, or a Game Message
+action and chat permission is not granted. The first sentence says this alert includes a Game
+Message or Player Chat node.
 _Avoid_: Template (that is a Webhook body), pack, starter, rule, Alert Preset
 
 **Preset id**:
@@ -431,10 +435,7 @@ _Avoid_: Entry id, node id, index, UUID
 The plugin-wide collection of Presets, shown in case-insensitive natural name order. The player
 does not arrange that order. Presets that share a name are listed by Preset id, lower first. A Preset saved on any tab is offered in every Scope, including
 while logged out. Not a Scope, and not a Bucket: Scope still only partitions Entries.
-The instantiated Alert lands in the active Scope. The whole library is one PersistentDB key,
-`presets` (no `watchdog_` prefix), beside the Scope Buckets. It is not a field of `global` and
-not stored under any `player_<tracking id>` key, so saving a Scope or switching character does
-not rewrite it.
+The instantiated Alert lands in the active Scope. The preset index is `scope_presets` (version 2: id, name, and variables). Each Preset's graph and Layout are `scope_presets_<id>`. The old `presets` value stays on disk and is not written again. The library is not a field of `global` and not stored under any `player_<tracking id>` key, so saving a Scope or switching character does not rewrite it.
 _Avoid_: per-Scope library; Bucket. Starter Alert Presets live on Watchdog's own Pack, not in this library.
 
 **Variable**:
@@ -444,19 +445,21 @@ _Avoid_: Prompt, placeholder, parameter; Injection Token (that is a fire-time `{
 
 **Group**:
 A branch Entry (`kind = "group"`) with a `children` array of Entries (alerts and/or nested groups).
-Its `enabled` is an **inheritable master switch**: a disabled Group silences its whole subtree, so
+Its `enabled` is an **inheritable master switch**: a disabled Group keeps its whole subtree from firing, so
 an Alert fires iff its own `enabled` AND every ancestor Group's `enabled` are true — the
 **enabled-chain** (#75).
 _Avoid_: Folder, category, section; "group" as a verb (that is bulk New-group, #82)
 
 **Bucket**:
-The per-Scope `PersistentDB` key holding one Scope's tree as `{ version, entries }`: one `global`
-bucket plus one `player_<tracking id>` bucket per character. The `global` bucket also holds
-`infoboxAnchor` (the former `current` pointer is no longer persisted — see Level, #80). Keys carry
-**no `watchdog_` prefix** — `PersistentDB` is already plugin-scoped (#81). Scope is not
+The per-Scope `PersistentDB` key holding one Scope's tree. Callers pass `global` or `player_<tracking id>`. The stored tree key is `scope_global` or `scope_player_<tracking id>`, version 3, without graphs. Each Alert's graph and Layout are their own key. Legacy `global` and numeric `player_<digits>` values stay on disk and are not written again. Scope keys carry
+**no `watchdog_` prefix** — `PersistentDB` is already plugin-scoped (#81). The InfoBox strip position is the plain string `watchdog_infobox_anchor`, beside the toast anchor, and is not a field of a Scope. Scope is not
 a per-Entry field: changing an Entry's Scope moves its subtree across keys (#75, #77, #81).
 Buckets stored under a display name are not read.
 _Avoid_: Store slot, namespace, table; "partition" (that names the concept — see Scope)
+
+**Disk migration**:
+The one-shot copy of a legacy Scope document, or of the legacy Preset library, onto the split keys. The copy writes each saved graph and Layout as they sit in that document. Deserialize waits for the load queue. No alert load starts until every queued copy has finished. A Scope stays unarmed until its copy has finished. The legacy bytes stay on disk. An unfinished copy, including a decode that hits the client's time limit, is retried on the next startup.
+_Avoid_: data migration, graph migration, Deserialize migration (those rewrite a saved graph on load)
 
 **Tracking ID**:
 The per-character id from `Player.GetTrackingID`. It is the character Bucket's key, used character for character. Watchdog requires the trackingAccess permission to read it. A rename does not change it. Logged out, or an empty id while in game, means there is no character Bucket.
@@ -481,8 +484,8 @@ replayed), disarms but stays resident on leaving `GAME`, and is discarded and re
 Tracking ID changes. Revoking `trackingAccess` discards the character bucket. A rename keeps the same Bucket. Identity has no switch event. A **pending-resolve flag drained on
 Logic ticks** covers a plugin reload mid-session and a `trackingAccess` grant (`OptionalPermissionChanged`) while already in game. The Runtime fires from armed Scopes. **Fire predicate: armed Scope AND
 enabled-chain true — nothing else** (editor state and the Manager's selected Scope never gate
-firing) (#77, #89). Entity Spawn, the Game Message trigger, and the Location trigger also stay silent while the player
-is Restricted; that silence is those triggers' own rule, not this predicate.
+firing) (#77, #89). NPC Spawn, a saved Entity Spawn, the Game Message trigger, and the Location trigger also do not fire while the player
+is Restricted. Player Spawn and Ground Item still Fire. That is those triggers' own rule. It is separate from this predicate.
 _Avoid_: Active / loaded (ambiguous between the two states), enabled (that is the per-Entry switch), Bucket (a Bucket is the saved key, and it is not armed)
 
 **Level** / **bound entry**:
@@ -505,7 +508,22 @@ save-to-file is designed but disabled until a filesystem API exists (#79). Expor
 dead footer action. Import is **append, never merge-by-name**. The wrapper does not import: it asks
 the caller to apply the pasted text. A failed apply leaves Import mounted and stacks a message
 Dialog on top (closing the error reveals the paste field intact). A successful apply just dismisses
-Import. There is no success notice; the Manager tree is the feedback. Every export shape (whole scope,
+Import. There is no success notice; the Manager tree is the feedback. When the appended entries
+contain a Game Message trigger, a Player Chat trigger, or a Game Message action, and chat permission
+is not granted, one modal dialog follows. Its title is Chat permission. The body is three sentences:
+This import includes a Game Message or Player Chat node. Only those nodes wait on chat permission.
+They do nothing until you grant it, and granting it later is enough. The button reads I understand
+and uses the primary style. The title-bar X closes it the same way. The imported entries stay,
+including their enabled flags. A node inside a group counts, and a disabled alert counts. Alerts
+already in the scope do not. A failed apply does not show this dialog. Creating an Alert from a
+Preset, including an Alert Preset from the starter pack, shows this same dialog when that graph
+contains one of those nodes and chat permission is not granted. Its first sentence says this alert
+includes a Game Message or Player Chat node. The other two sentences, the button, and the title-bar
+X are the same. A failed create does not show it, and From scratch does not show it. A move to the
+other scope does not show it. It does not show when an alert is enabled, when the editor opens,
+when chat permission is revoked later, or when the plugin loads. Esc does nothing, the same as
+every other dialog. This dialog is
+a permission warning, not a success notice. Every export shape (whole scope,
 single row, multi-select) passes a uniform **9,999-byte pre-flight guard** on the paste string.
 JSON that fits in 9,999 UTF-8 bytes is the paste. JSON over that cap is deflated and wrapped as a
 `WD1` token (unpadded URL-safe base64). The guard measures the token and refuses the entire export,
@@ -520,7 +538,12 @@ _Avoid_: Transfer; Backup; "sync" (import is append, not sync); clipboard (no AP
 The lifetime in seconds of a non-sticky visual effect before it auto-expires. A sticky effect
 ignores Hold and remains until dismissed. Shared pin name and semantics across Toast, Popup
 (Popup's Hold is the full-opacity middle of its in/out ramp), Screen Marker, and Object Marker.
-_Avoid_: TTL, duration, timeout (as the pin/prose name)
+Screen Flash has no Hold pin. Its lifetime is Cycles.
+_Avoid_: TTL, duration, timeout (as the pin/prose name). Cycles (that is Screen Flash's count)
+
+**Screen Flash** (`action.screen_flash`):
+An Action that paints a full-screen color pulse on the overlay. Show starts it. Dismiss ends it immediately. Rise and Fall are the two segment lengths in seconds, default 1 and 1. In Shape and Out Shape shape the alpha inside those segments. Instant rise holds peak for the whole Rise. Instant fall holds clear for the whole Fall. Cycles is how many rise-then-fall pairs play, default 3. Cycles of 0, or a negative count, ends the effect before a draw. Sticky ignores Cycles and repeats until Dismiss. A fraction of a cycle ends partway through the next pair. A saved flash with no Sticky value loads sticky. A new flash is not sticky. The starter pack's Screen Flash matches a new one.
+_Avoid_: Hold (seconds on Toast, Popup, and the markers), Dismiss On
 
 **Screen Marker** (`action.screen_marker`):
 An Action that draws a screen-space rectangle outline on the always-on overlay. Authored by a
@@ -543,39 +566,61 @@ hover is not covered; Esc or the shell key cancels and brings the window back. T
 successful Select Object. If Watchdog was already hidden by the shell key, it stays hidden.
 _Avoid_: toast, notification, armed banner, overlay prompt
 
+**Player Input** (`trigger.player_input`):
+A Trigger that pulses when any checked local input happens. It listens the whole time its Alert is armed and enabled, and the pulse does not say which input it was. Mouse move, Keyboard, and Mouse click are bool pins, so each one is a checkbox or a wire. Mouse move is the cursor position changing. Keyboard is a key going down. Mouse click is the minimenu opening, an entry being selected, or the minimenu closing. Each of those events pulses on its own. A new Player Input has all three checks on. The starter pack's Player Input does too. An alert already made from that pack is a saved graph, and its checks migrate with the graph.
+_Avoid_: Activity, Player Activity, Dismiss On, Menu opened, Menu closed
+
 **Chat Trigger**:
-A Trigger Node that fires on the client's `ChatMessage` event. There are two, split by who
-authored the line: the **Game Message** trigger (system/engine/broadcast/examine lines) and
-the **Player Chat** trigger (lines a player typed — public, private, friends/clan/group).
-Each strips formatting tags from the incoming line before matching, so a Matcher never sees
-`<col=…>` markup, and exposes only the Chat Type Groups relevant to it. Player Chat's sender
-pin is the simple sender name.
+A Trigger Node that fires on the client's `ChatMessage` event. There are two: the **Game Message** trigger and the **Player Chat** trigger. Each strips formatting tags from the incoming line before matching, so a Matcher never sees `<col=…>` markup, and exposes only the Chat Type Groups relevant to it. Player Chat's sender pin is the simple sender name. The Palette calls the Game Message trigger "Fires on any non-player chat message."
 _Avoid_: Chat node, message node, chat listener
+
+**Player chat line**:
+A chat line whose `ChatType` is listed on a Player Chat Chat Type Group: public, private, friends, clan, guest clan, or group, including quickchat.
+_Avoid_: player message; a line a player typed
 
 **Game Message** (action):
 An Action that inserts one chat line only the local client sees. It shares its display name with the Game Message trigger and is told apart by category. While chat permission is off it is Unavailable.
 _Avoid_: Send chat, public chat, chatbox broadcast
 
 **Chat Type Group**:
-A Watchdog-curated, named grouping of raw engine `ChatType` ids exposed as one choice in a
-Chat Trigger's type dropdown (e.g. *Examine* = `OBJ_EXAMINE`/`NPC_EXAMINE`/`LOC_EXAMINE`;
-*Private (Received)* = the incoming private + quickchat ids). Deliberately **not** 1:1 with
-the client's `ChatType` enum — a simplified, useful vocabulary that hides noise types and
-folds quick-chat into its parent channel. A Chat Trigger exposes only its own Groups, and
-**Any** means the union of that Trigger's Groups, never the whole enum.
-_Avoid_: Chat category, chat kind, chat class; "chat type" (that is the raw engine `ChatType`)
+A Watchdog-curated, named grouping of raw engine `ChatType` ids exposed as one choice in a Chat Trigger's type dropdown (e.g. *Broadcast* groups the broadcast ids; *Private (Received)* is the incoming private and quickchat ids). Deliberately **not** 1:1 with the client's `ChatType` enum. Quickchat folds into its parent channel. A Chat Trigger exposes only its own Groups. A named group matches only that group's ids. **Any** on Player Chat means the union of the Player Chat groups. **Any** on the Game Message trigger means every chat line that is not a player chat line, including a `ChatType` that has no Game Message group. On the Game Message trigger, a missing or unrecognized type counts as Any.
+_Avoid_: Chat category, chat kind, chat class; "chat type" (that is the raw engine `ChatType`); "any of the listed groups" for Game Message Any
+
+**Ground item**:
+A stack of an item sitting on a tile. It has a display name, a tile, a stack count, and whether the local player owns it.
+_Avoid_: object (that also means a Loc), item (an inventory slot), Loc
+
+**Tile**:
+The tile an NPC, a player, or a ground item occupied when its spawn trigger fired. The label on that output.
+_Avoid_: coordGrid
+
+**NPC Spawn** (`trigger.npc_spawn`):
+A Trigger that Fires when an NPC spawns or despawns near the player, and it does not Fire while the player is Restricted. The Palette calls it "NPC spawns or despawns nearby."
+_Avoid_: Entity Spawn, mob spawn
+
+**Player Spawn** (`trigger.player_spawn`):
+A Trigger that Fires when another player spawns or despawns near the local player, including while the local player is Restricted. The Palette calls it "Player spawns or despawns nearby."
+_Avoid_: Player Input, Player Chat, friend login
+
+**Ground Item** (`trigger.ground_item`):
+A Trigger that Fires when a ground item appears, its stack count changes, or it despawns. A zero count change does not Fire, a larger stack Fires Spawned, it still Fires while Restricted, and the Palette calls it "Ground item appears, changes, or despawns."
+_Avoid_: Entity Spawn, object spawn, item spawn
+
+**Entity Spawn** (`trigger.entity_spawn`):
+A Trigger that is no longer in the Palette. A saved node stays on it when its kind is Any, when the kind control was never stored, when the kind pin is wired, or when the stored kind is not NPC, player, or object. It still has the kind choice, Mine only, count, owned, and entityKind. While Restricted, the whole node does not Fire. A copy of one of these nodes stays on this type.
+_Avoid_: placing a new Entity Spawn
 
 **Owned**:
-Whether the local player owns a ground-item stack, as reported on an ObjStack event. An Entity Spawn output. False on NPC and player events.
+Whether the local player owns a ground item. An output of Ground Item, and of a saved Entity Spawn, where it is false for an NPC event or a player event.
 _Avoid_: Owner (Scope avoids that word), isOwner (that is the event field's name)
 
 **Mine only**:
-An Entity Spawn control, default off. When on, ground-stack events the player does not own are dropped. NPC and player events still fire.
+A Ground Item control, default off. When on, a ground item the player does not own does not Fire. A saved Entity Spawn still has this control, and on that node an NPC event or a player event still Fires.
 _Avoid_: Owned-only filter on NPCs, isOwner control
 
 **Restricted**:
-The local player is somewhere RestrictedAreas reports as Restricted. While Restricted, the Entity Spawn trigger, the Game Message trigger, and the Location trigger do not Fire. A Location crossing that happens while Restricted does not emit Enter or Leave on the way out. Player Chat, Inventory, Skill, and Logic still Fire. The Game Message action still inserts a line. Effects already showing keep showing. Those triggers stay placeable. If the player's tile cannot be read, RestrictedAreas reports Restricted.
-_Avoid_: lite, restricted mode
+The local player is somewhere RestrictedAreas reports as Restricted. While Restricted, NPC Spawn does not Fire. Player Spawn still Fires. Ground Item still Fires. A saved Entity Spawn does not Fire for an NPC, a player, and a ground item. The Game Message trigger and the Location trigger do not Fire. A Location crossing that happens while Restricted does not emit Enter or Leave on the way out. Player Chat, Inventory, Skill, and Logic still Fire. The Game Message action still inserts a line. Effects already showing keep showing. NPC Spawn, Player Spawn, Ground Item, the Game Message trigger, and the Location trigger stay placeable. If the player's tile cannot be read, RestrictedAreas reports Restricted.
+_Avoid_: lite, restricted mode; silent, quiet (those are for sound that is not heard; these triggers do not fire)
 
 **Container**:
 Which client inventory an Inventory Trigger watches. v1 is two engine `InvType`s, labeled

@@ -7,6 +7,7 @@ local ControlKinds = require("src/ui/control_kinds")
 local Text = require("src/text")
 local NumberField = require("src/ui/widgets/number_field")
 local SoundEffectValue = require("src/sound_effect_value")
+local WatchdogMigrations = require("src/watchdog_migrations")
 
 local PresetCopy = {}
 
@@ -128,19 +129,23 @@ end
 ---@return Watchdog.Layout|nil layout
 ---@return string|nil err
 local function copyGraph(bucket, name, graphData, layoutData, variables, registry, answers, reportLabel)
-    local hasVariables = type(variables) == "table" and #variables > 0
-    if hasVariables and answers == nil then
-        return nil, nil, nil, "variables"
-    end
+    -- Step 2 can drop a mark, and a cursor above current refuses the graph.
+    -- Ask for the marks that are still there.
     if LibNodeGraph == nil or LibNodeGraph.Deserialize == nil then
         return nil, nil, nil, "Could not copy the preset graph."
     end
-    local ok, graph = pcall(function()
-        return LibNodeGraph.Deserialize(graphData, registry, { onUnknown = "placeholder" })
-    end)
-    if not ok or graph == nil then
-        report("could not instantiate preset " .. tostring(reportLabel) .. " - " .. tostring(graph))
+    local graph, _, failure = WatchdogMigrations.TryDeserialize(graphData, registry, {
+        onUnknown = "placeholder",
+        layout = layoutData,
+        context = { variables = variables },
+    })
+    if graph == nil then
+        report("could not instantiate preset " .. tostring(reportLabel) .. " - " .. tostring(failure))
         return nil, nil, nil, "Could not copy the preset graph."
+    end
+    local hasVariables = type(variables) == "table" and #variables > 0
+    if hasVariables and answers == nil then
+        return nil, nil, nil, "variables"
     end
     if hasVariables then
         local bakeErr = bake(graph, variables, answers)
@@ -206,6 +211,7 @@ function PresetCopy.InstantiateSnapshot(bucket, snapshot, registry, answers)
     if type(snapshot) ~= "table" then
         return nil, nil, nil, "Could not copy the preset graph."
     end
+    -- Presets.Load does not read pack snapshots.
     return copyGraph(
         bucket, snapshot.name, snapshot.graph, snapshot.layout, snapshot.variables,
         registry, answers, snapshot.name)

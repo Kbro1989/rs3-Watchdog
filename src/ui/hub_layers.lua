@@ -1,14 +1,17 @@
 -- Plugin Hub surfaces.
--- SettingsLayerReady fills a prettyui SimpleView: the manager key, the overlay
--- lock, what a restricted area changes, and whether chat and tracking
--- permission are granted. Rows stack in that flow, so removing one reflows
--- the rest. No per-alert settings.
--- ContentLayerReady registers Toggle, which opens the manager, and Reset All
--- Popups, which clears one-shot notices. While RestrictedAreas reports
--- Restricted, a line under the buttons reads "In Restricted Area" in red,
--- with a description under it. Otherwise the panel is only the buttons.
+-- SettingsLayerReady fills a prettyui SimpleView: the manager key, a Clear
+-- button on that same row, the overlay lock, what a restricted area changes,
+-- and whether chat and tracking permission are granted. Rows stack in that
+-- flow, so removing one reflows the rest. No per-alert settings.
+-- ContentLayerReady registers Toggle, which opens the manager, Reset All
+-- Popups, which clears one-shot notices, and Reset Positions, which puts the
+-- infobox and toasts back at their defaults. While RestrictedAreas reports
+-- Restricted and this panel is the one on screen, a line under the buttons
+-- reads "In Restricted Area" in red, with a description under it. Otherwise
+-- the panel is only the buttons.
 
 local Notices = require("src/notices")
+local Store = require("src/store")
 
 local SETTINGS_EVENT = "watchdog.settings_layer"
 local CONTENT_EVENT = "watchdog.content_layer"
@@ -21,11 +24,11 @@ local RESTRICTED_LISTENER = "watchdog.restricted"
 local TEXT_RGBA = 220 * 0x1000000 + 222 * 0x10000 + 230 * 0x100 + 255
 local RESTRICTED_LINE = "In Restricted Area"
 local RESTRICTED_DETAIL =
-"In a restricted area, Watchdog will not trigger Spawn, Game Message, or Location triggers."
+"In a restricted area, Watchdog will not trigger NPC spawns, Game Message, or Location triggers."
 -- Settings has no red title, so this block has to say what a restricted area is.
 local SETTINGS_RESTRICTED_TITLE = "Restricted areas"
 local SETTINGS_RESTRICTED_BODY =
-"While you are in a restricted area, Watchdog will not trigger Spawn, Game Message, or Location triggers."
+"While you are in a restricted area, Watchdog will not trigger NPC spawns, Game Message, or Location triggers."
 -- Red, packed 0xRRGGBBAA like TEXT_RGBA. Only the restricted title uses it.
 local RESTRICTED_RGBA = 255 * 0x1000000 + 48 * 0x10000 + 48 * 0x100 + 255
 
@@ -41,12 +44,15 @@ local HubLayers = {}
 local settingsRoot = nil
 local settingsParent = nil
 local keybindField = nil
+local clearButton = nil
 local lockBox = nil
 local shellKeys = nil
 local positionsLocked = false
 local prefsLoaded = false
 local contentToggleButton = nil
 local contentResetButton = nil
+local contentPositionsButton = nil
+local resetPositions = nil
 local shellOpen = false
 -- The click flips isToggled itself. Writing it again from that click lands on
 -- the wrong side of the client's flip.
@@ -76,20 +82,23 @@ local function defaultShellKeys()
 end
 
 local function readString(key)
-    if PersistentDB == nil then return nil end
-    local text
-    local ok = pcall(function()
-        text = PersistentDB:GetString(key)
-    end)
-    if ok and type(text) == "string" then return text end
+    if not Store.HasDatabase() then return nil end
+    local got, text = Store.ReadString(key)
+    if got and type(text) == "string" then return text end
     return nil
 end
 
 local function writeString(key, value)
-    if PersistentDB == nil then return end
-    pcall(function()
-        PersistentDB:SetString(key, value)
-    end)
+    if not Store.HasDatabase() then return end
+    -- No dialog: shell prefs are not a scope save.
+    local setOk, stored = Store.WriteString(key, value)
+    if not setOk then
+        if log ~= nil then
+            log("Watchdog: could not save " .. tostring(key) .. " - " .. tostring(stored))
+        end
+        return false
+    end
+    return true
 end
 
 -- Missing shell-key text means F8. A saved empty list means the shell key is off.
@@ -138,15 +147,40 @@ function HubLayers.SetPositionsLocked(locked)
     writeString(LOCK_DB, positionsLocked and "1" or "0")
 end
 
+---@param fn fun()|nil
+function HubLayers.SetResetPositions(fn)
+    resetPositions = fn
+end
+
 local function releaseSettingsWidgets()
     if keybindField ~= nil and keybindField.Destroy ~= nil then
         pcall(function() keybindField:Destroy() end)
     end
     keybindField = nil
+    if clearButton ~= nil and clearButton.Destroy ~= nil then
+        pcall(function() clearButton:Destroy() end)
+    end
+    clearButton = nil
     if lockBox ~= nil and lockBox.Destroy ~= nil then
         pcall(function() lockBox:Destroy() end)
     end
     lockBox = nil
+end
+
+local CLEAR_LABEL = "Clear"
+-- PrettyUI SimpleView uses this gap between inline controls unless layout overrides it.
+local SETTINGS_COLUMN_GAP = 8
+
+local function clearButtonWidth()
+    return prettyui.SimpleButton.getSize(CLEAR_LABEL)
+end
+
+local function clearManagerKey()
+    if keybindField ~= nil then
+        keybindField:SetValue({}, true)
+        return
+    end
+    HubLayers.SetShellKeys({})
 end
 
 local function granted(permission)
@@ -193,11 +227,27 @@ local function addLine(parent, y, h, text, maxLines)
     return line
 end
 
--- The title and description exist only while Restricted. A second true leaves
--- both widgets in place so walking between Restricted areas does not flicker them.
+-- Nothing fires when the plugins window closes or another plugin takes this
+-- layer. The Toggle button's parent and visibleGlobal are the remaining signal.
+-- A button the client already destroyed throws on field access.
+local function contentPanelShowing()
+    if contentToggleButton == nil or contentParent == nil then return false end
+    local ok, showing = pcall(function()
+        if contentToggleButton.destroyed == true then return false end
+        if contentToggleButton.parent ~= contentParent then return false end
+        if contentParent.visibleGlobal == false then return false end
+        if contentToggleButton.visibleGlobal == false then return false end
+        return true
+    end)
+    return ok and showing == true
+end
+
+-- The title and description exist only while Restricted and this panel is
+-- showing. A second true leaves both widgets in place so walking between
+-- Restricted areas does not flicker them.
 ---@param restricted boolean
 local function paintRestricted(restricted)
-    if contentParent == nil then return end
+    if not contentPanelShowing() then return end
     if restricted then
         if contentLine ~= nil and contentDetail ~= nil then
             contentLine.content = RESTRICTED_LINE
@@ -278,8 +328,13 @@ local function fillSettings(parent)
 
     view:AddText("Manager key")
     local defaultKeys = defaultShellKeys()
+    local clearW = clearButtonWidth()
+    -- Leave the Clear button its measured width on the same row. A fill-width
+    -- keybind would take the whole row and push Clear onto the next one.
     local keyOptions = {
         value = HubLayers.ShellKeys(),
+        width = -(INSET_X * 2 + clearW + SETTINGS_COLUMN_GAP),
+        widthAnchor = 1,
         onChange = function(_, value)
             HubLayers.SetShellKeys(value)
         end,
@@ -291,6 +346,10 @@ local function fillSettings(parent)
         return view:AddKeybindField(keyOptions)
     end)
     if ok then keybindField = field end
+    local clearOk, button = pcall(function()
+        return view:AddSimpleButton(CLEAR_LABEL, clearManagerKey, { inline = true })
+    end)
+    if clearOk then clearButton = button end
 
     local lockOk, box = pcall(function()
         return view:AddCheckboxButton({
@@ -322,6 +381,9 @@ local function fillContent(parent, onToggle)
     if contentResetButton ~= nil and contentParent == parent then
         destroyOwned(contentResetButton)
     end
+    if contentPositionsButton ~= nil and contentParent == parent then
+        destroyOwned(contentPositionsButton)
+    end
     if contentLine ~= nil and contentParent == parent then
         destroyOwned(contentLine)
     end
@@ -330,6 +392,7 @@ local function fillContent(parent, onToggle)
     end
     contentToggleButton = nil
     contentResetButton = nil
+    contentPositionsButton = nil
     contentLine = nil
     contentDetail = nil
     contentParent = parent
@@ -338,14 +401,27 @@ local function fillContent(parent, onToggle)
     local function onResetPopups()
         Notices.shared:ResetAllPopups()
     end
+    local function onResetPositions()
+        if resetPositions ~= nil then
+            resetPositions()
+        end
+    end
     local buttonY = INSET_X
-    local function makeButton(label, onPress)
+    local function addButton(label, onPress, x, y, width, widthAnchor, xAnchor)
         local button = ui.Button.new(parent)
-        button:SetPos(INSET_X, buttonY)
-        button:SetSize(-INSET_X * 2, BUTTON_H, 1)
+        if xAnchor ~= nil then
+            button:SetPos(x, y, xAnchor)
+        else
+            button:SetPos(x, y)
+        end
+        button:SetSize(width, BUTTON_H, widthAnchor)
         button.stylesheetID = id.StyleSheet.BUTTON_DEFAULT
         button.label = label
         button:Subscribe(ui.Hook.ONBUTTONPRESSED, onPress)
+        return button
+    end
+    local function makeButton(label, onPress)
+        local button = addButton(label, onPress, INSET_X, buttonY, -INSET_X * 2, 1)
         buttonY = buttonY + BUTTON_H + 4
         return button
     end
@@ -353,7 +429,15 @@ local function fillContent(parent, onToggle)
     button.canToggle = true
     contentToggleButton = button
     applyShellOpen()
-    contentResetButton = makeButton("Reset All Popups", onResetPopups)
+
+    -- One row. Each button is half the panel, split by the same 4px row gap.
+    local rowY = buttonY
+    local halfGap = 2
+    contentResetButton = addButton(
+        "Reset All Popups", onResetPopups, INSET_X, rowY, -INSET_X - halfGap, 0.5)
+    contentPositionsButton = addButton(
+        "Reset Positions", onResetPositions, halfGap, rowY, -INSET_X - halfGap, 0.5, 0.5)
+    buttonY = rowY + BUTTON_H + 4
     contentButtonY = buttonY
 
     -- IsRestricted() first: Subscribe does not replay the current answer.
@@ -374,8 +458,7 @@ function HubLayers.Bind(onToggle)
             toggleFromButton = false
         end)
     end)
-    -- Reload of an optional dependency swaps the global. Only the open panel
-    -- follows it; a closed panel must not subscribe and keep that plugin ticking.
+    -- Reload swaps the global. Resubscribe if this panel has been filled.
     Event.OptionalDependencyChanged.Subscribe(DEPENDENCY_EVENT, function(dep)
         if contentParent == nil then return end
         local kind = type(dep)
@@ -396,6 +479,7 @@ function HubLayers.Unbind()
         pcall(function() keybindField:CancelListening() end)
     end
     keybindField = nil
+    clearButton = nil
     lockBox = nil
     contentParent = nil
     unsubscribeRestricted()
@@ -403,6 +487,8 @@ function HubLayers.Unbind()
     settingsParent = nil
     contentToggleButton = nil
     contentResetButton = nil
+    contentPositionsButton = nil
+    resetPositions = nil
     contentLine = nil
     contentDetail = nil
     shellOpen = false
@@ -416,6 +502,7 @@ function HubLayers.Stop()
     destroyOwned(settingsRoot)
     destroyOwned(contentToggleButton)
     destroyOwned(contentResetButton)
+    destroyOwned(contentPositionsButton)
     destroyOwned(contentLine)
     destroyOwned(contentDetail)
     HubLayers.Unbind()
